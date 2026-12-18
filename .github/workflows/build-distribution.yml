@@ -1,0 +1,64 @@
+name: Build Windows game and website
+on:
+  push:
+    branches: ["arena/1075d030-godotgame"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  distribution:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Download Godot and templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable'
+          curl.exe -fL --retry 3 "$base/Godot_v4.4.1-stable_win64.exe.zip" -o "$env:RUNNER_TEMP/godot.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fL --retry 3 "$base/Godot_v4.4.1-stable_export_templates.tpz" -o "$env:RUNNER_TEMP/templates.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive "$env:RUNNER_TEMP/godot.zip" "$env:RUNNER_TEMP/godot"
+          Expand-Archive "$env:RUNNER_TEMP/templates.zip" "$env:RUNNER_TEMP/godot-templates"
+          $destination = "$env:APPDATA/Godot/export_templates/4.4.1.stable"
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/godot-templates/templates/*" $destination -Recurse -Force
+      - name: Export Windows game
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $godot = "$env:RUNNER_TEMP/godot/Godot_v4.4.1-stable_win64_console.exe"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/game-build" | Out-Null
+          & $godot --headless --path "$env:GITHUB_WORKSPACE/game" --editor --import
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $godot --headless --path "$env:GITHUB_WORKSPACE/game" --export-release 'Windows Desktop' "$env:RUNNER_TEMP/game-build/Countdown.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/game-build/Countdown.exe")) { throw 'Export did not produce Countdown.exe' }
+          'Extract all files and run Countdown.exe. Controls: WASD move, mouse look, Shift quiet step, E interact, Tab receiver, Esc pause.' | Set-Content "$env:RUNNER_TEMP/game-build/README.txt"
+          Compress-Archive -Path "$env:RUNNER_TEMP/game-build/*" -DestinationPath website/countdown-windows.zip -Force
+      - name: Package and verify website
+        shell: pwsh
+        run: |
+          Compress-Archive -Path website/* -DestinationPath countdown-website.zip -Force
+          python -c "import zipfile; z=zipfile.ZipFile('countdown-website.zip'); assert not z.testzip(); assert {'index.html','style.css','app.js','countdown-windows.zip','countdown-source.zip'}.issubset(z.namelist())"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Commit distribution to this branch
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add website/countdown-windows.zip countdown-website.zip
+          if ! git diff --cached --quiet; then
+            git commit -m 'Build Windows game and website [skip ci]'
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: countdown-windows-and-website
+          path: |
+            website/countdown-windows.zip
+            countdown-website.zip
+          if-no-files-found: error
