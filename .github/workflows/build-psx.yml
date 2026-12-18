@@ -1,0 +1,68 @@
+name: Build PSX Windows game and hosting package
+on:
+  push:
+    branches: ["arena/1075d030-godotgame"]
+    paths:
+      - 'psx/**'
+      - '.github/workflows/build-psx.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  distribution:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Download Godot and templates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable'
+          curl.exe -fL --retry 3 "$base/Godot_v4.4.1-stable_win64.exe.zip" -o "$env:RUNNER_TEMP/godot.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          curl.exe -fL --retry 3 "$base/Godot_v4.4.1-stable_export_templates.tpz" -o "$env:RUNNER_TEMP/templates.zip"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Expand-Archive "$env:RUNNER_TEMP/godot.zip" "$env:RUNNER_TEMP/godot"
+          Expand-Archive "$env:RUNNER_TEMP/templates.zip" "$env:RUNNER_TEMP/godot-templates"
+          $destination = "$env:APPDATA/Godot/export_templates/4.4.1.stable"
+          New-Item -ItemType Directory -Force $destination | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/godot-templates/templates/*" $destination -Recurse -Force
+      - name: Export Windows game
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $godot = "$env:RUNNER_TEMP/godot/Godot_v4.4.1-stable_win64_console.exe"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/game-build" | Out-Null
+          & $godot --headless --path "$env:GITHUB_WORKSPACE/psx/game" --editor --import
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $godot --headless --path "$env:GITHUB_WORKSPACE/psx/game" --export-release 'Windows Desktop' "$env:RUNNER_TEMP/game-build/Descent.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/game-build/Descent.exe")) { throw 'Export did not produce Countdown.exe' }
+          & $godot --headless --path "$env:GITHUB_WORKSPACE/psx/game" --quit-after 120 --log-file "$env:RUNNER_TEMP/smoke.log"
+          $smokeExit = $LASTEXITCODE
+          # Godot may report resources still in use when a headless run is forcibly stopped.
+          $errors = @(Select-String -Path "$env:RUNNER_TEMP/smoke.log" -Pattern 'SCRIPT ERROR|^ERROR:' | Where-Object { $_.Line -notmatch 'resources still in use at exit' })
+          foreach ($errorLine in $errors) { Write-Output "::error::$($errorLine.Line)" }
+          if ($smokeExit -ne 0 -or $errors) { throw "Godot smoke test failed (exit $smokeExit)" }
+      - name: Package and verify website and game
+        shell: pwsh
+        run: |
+          python psx/package.py "$env:RUNNER_TEMP/game-build/Descent.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Commit distribution to this branch
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add psx-complete-hosting.zip
+          if ! git diff --cached --quiet; then
+            git commit -m 'Build PSX Windows game and hosting package [skip ci]'
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psx-complete-hosting
+          path: psx-complete-hosting.zip
+          if-no-files-found: error
