@@ -39,7 +39,8 @@ jobs:
           if (!(Test-Path "$env:RUNNER_TEMP/game-build/Countdown.exe")) { throw 'Export did not produce Countdown.exe' }
           & $godot --headless --path "$env:GITHUB_WORKSPACE/game" --quit-after 120 --log-file "$env:RUNNER_TEMP/smoke.log"
           $smokeExit = $LASTEXITCODE
-          $errors = Select-String -Path "$env:RUNNER_TEMP/smoke.log" -Pattern 'SCRIPT ERROR|^ERROR:'
+          # Godot may report resources still in use when a headless run is forcibly stopped.
+          $errors = @(Select-String -Path "$env:RUNNER_TEMP/smoke.log" -Pattern 'SCRIPT ERROR|^ERROR:' | Where-Object { $_.Line -notmatch 'resources still in use at exit' })
           foreach ($errorLine in $errors) { Write-Output "::error::$($errorLine.Line)" }
           if ($smokeExit -ne 0 -or $errors) { throw "Godot smoke test failed (exit $smokeExit)" }
           'Extract all files and run Countdown.exe. Controls: WASD move, mouse look, Shift quiet step, E interact, Tab receiver, Esc pause.' | Set-Content "$env:RUNNER_TEMP/game-build/README.txt"
