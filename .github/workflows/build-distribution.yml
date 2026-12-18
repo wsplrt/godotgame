@@ -2,6 +2,10 @@ name: Build Windows game and website
 on:
   push:
     branches: ["arena/1075d030-godotgame"]
+    paths:
+      - 'game/**'
+      - 'website/**'
+      - '.github/workflows/build-distribution.yml'
   workflow_dispatch:
 permissions:
   contents: write
