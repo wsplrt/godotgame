@@ -37,6 +37,12 @@ jobs:
           & $godot --headless --path "$env:GITHUB_WORKSPACE/game" --export-release 'Windows Desktop' "$env:RUNNER_TEMP/game-build/Countdown.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path "$env:RUNNER_TEMP/game-build/Countdown.exe")) { throw 'Export did not produce Countdown.exe' }
+          & $godot --headless --path "$env:GITHUB_WORKSPACE/game" --quit-after 120 --log-file "$env:RUNNER_TEMP/smoke.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (Select-String -Path "$env:RUNNER_TEMP/smoke.log" -Pattern 'SCRIPT ERROR|^ERROR:' -Quiet) {
+            Get-Content "$env:RUNNER_TEMP/smoke.log"
+            throw 'Godot smoke test reported an error'
+          }
           'Extract all files and run Countdown.exe. Controls: WASD move, mouse look, Shift quiet step, E interact, Tab receiver, Esc pause.' | Set-Content "$env:RUNNER_TEMP/game-build/README.txt"
           Compress-Archive -Path "$env:RUNNER_TEMP/game-build/*" -DestinationPath website/countdown-windows.zip -Force
       - name: Package and verify website
